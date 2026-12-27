@@ -6,6 +6,10 @@
 #include <poll.h>
 #include <unistd.h>
 
+#ifndef DEAD_IOC_TIMEOUT
+#define DEAD_IOC_TIMEOUT 10
+#endif
+
 IocGuard::IocGuard(const std::string& iocIp, uint16_t iocPort, const std::shared_ptr<Protocol>& protocol, DisconnectCb& disconnectCb)
     : m_protocol(protocol)
     , m_disconnectCb(disconnectCb)
@@ -73,7 +77,18 @@ void IocGuard::processIncoming()
 void IocGuard::processOutgoing()
 {
     if (m_sock != -1 && checkConnection() == true) {
-        auto diff = (std::chrono::steady_clock::now() - m_lastRequest);
+        auto now = std::chrono::steady_clock::now();
+        if (m_lastRequest > m_lastResponse) {
+            auto waitSec = std::chrono::duration_cast<std::chrono::seconds>(now - m_lastRequest).count();
+            if (waitSec >= DEAD_IOC_TIMEOUT) {
+                LOG_INFO("Didn't receive heart-beat response from IOC ", DnsCache::resolveIP(m_ip), ":", m_port, " in ", DEAD_IOC_TIMEOUT, "s, disconnecting...");
+                ::close(m_sock);
+                m_sock = -1;
+                m_disconnectCb(m_ip, m_port);
+            }
+            return;
+        }
+        auto diff = now - m_lastRequest;
         auto duration = std::chrono::duration_cast<std::chrono::seconds>(diff).count();
         if (duration > m_heartbeatInterval) {
             sendHeartBeat();
@@ -98,6 +113,16 @@ bool IocGuard::checkConnection()
                 m_sock = -1;
                 m_disconnectCb(m_ip, m_port);
             }
+            return false;
+        }
+
+        int err = 0;
+        socklen_t len = sizeof(err);
+        if ((pfd.revents & (POLLERR | POLLHUP)) || ::getsockopt(m_sock, SOL_SOCKET, SO_ERROR, &err, &len) < 0 || err != 0) {
+            LOG_INFO("Failed to connect to IOC ", DnsCache::resolveIP(m_ip), ":", m_port, ", disconnecting...");
+            ::close(m_sock);
+            m_sock = -1;
+            m_disconnectCb(m_ip, m_port);
             return false;
         }
 

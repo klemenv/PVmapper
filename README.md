@@ -63,6 +63,10 @@ PVmapper can then be started using the provided sample configuration:
 ./build/pvmapper examples/sample.cfg
 ```
 
+### Compile-Time Options
+
+* **`DEAD_IOC_TIMEOUT`** (default: `10` seconds): Maximum time `IocGuard` waits for a heartbeat response from an IOC before considering it disconnected and invalidating its cached PVs. To override it, add `CXX_FLAGS += -DDEAD_IOC_TIMEOUT=<seconds>` (for example, `CXX_FLAGS += -DDEAD_IOC_TIMEOUT=3`) to `src/Makefile` and rebuild with `make clean && make`.
+
 ## PVmapper Configuration
 PVmapper is configured using a plain-text configuration file. The file defines
 access control rules, network settings, search behavior, cache management, 
