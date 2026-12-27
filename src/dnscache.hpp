@@ -18,6 +18,15 @@
 class DnsCache {
     public:
         /**
+         * @brief Enables or disables reverse DNS lookups.
+         *
+         * When disabled, resolveIP() returns the original IP string immediately.
+         *
+         * @param enabled True to enable DNS lookups (default), false to disable.
+         */
+        static void setEnabled(bool enabled);
+
+        /**
          * @brief Resolves an IP address to a hostname (if available in cache/resolvable).
          * 
          * @param ip The IP address string.

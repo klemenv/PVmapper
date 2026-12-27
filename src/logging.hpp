@@ -89,11 +89,13 @@ namespace Log {
     void write(Level lvl, std::ostringstream &msg);
 };
 
+/** @brief Helper macro for conditional logging to avoid evaluating arguments when disabled */
+#define LOG_MESSAGE(lvl, args ...) do { if ((lvl) >= Log::getLogLevel()) { Log::write((lvl), args); } } while (0)
 /** @brief Helper macro for Debug logs */
-#define LOG_DEBUG(args ...)    Log::write(Log::Level::Debug,   args)
+#define LOG_DEBUG(args ...)    LOG_MESSAGE(Log::Level::Debug,   args)
 /** @brief Helper macro for Verbose logs */
-#define LOG_VERBOSE(args ...)  Log::write(Log::Level::Verbose, args)
+#define LOG_VERBOSE(args ...)  LOG_MESSAGE(Log::Level::Verbose, args)
 /** @brief Helper macro for Info logs */
-#define LOG_INFO(args ...)     Log::write(Log::Level::Info,    args)
+#define LOG_INFO(args ...)     LOG_MESSAGE(Log::Level::Info,    args)
 /** @brief Helper macro for Error logs */
-#define LOG_ERROR(args ...)    Log::write(Log::Level::Error,   args)
+#define LOG_ERROR(args ...)    LOG_MESSAGE(Log::Level::Error,   args)

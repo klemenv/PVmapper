@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "dnscache.hpp"
 #include "logging.hpp"
 #include "dispatcher.hpp"
 
@@ -11,6 +12,9 @@ void usage(const std::string& prog)
 {
     printf("Usage: %s [options] <config_file>\n", prog.c_str());
     printf("\n");
+    printf("Options:\n");
+    printf("  -n, --no-dns    Disable reverse DNS lookups in log messages\n");
+    printf("  -h, --help      Show this help message and exit\n");
 }
 
 void restoreLogLevel(int)
@@ -57,11 +61,32 @@ void increaseLogLevel(int)
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) {
+    static struct option long_options[] = {
+        {"no-dns", no_argument, nullptr, 'n'},
+        {"help",   no_argument, nullptr, 'h'},
+        {nullptr,  0,           nullptr, 0}
+    };
+
+    int opt;
+    while ((opt = getopt_long(argc, argv, "nh", long_options, nullptr)) != -1) {
+        switch (opt) {
+        case 'n':
+            DnsCache::setEnabled(false);
+            break;
+        case 'h':
+            usage(argv[0]);
+            return 0;
+        default:
+            usage(argv[0]);
+            return 1;
+        }
+    }
+
+    if (optind != argc - 1) {
         usage(argv[0]);
         return 1;
     }
-    config.parseFile(argv[1]);
+    config.parseFile(argv[optind]);
 
     Log::init(config.syslog_id, config.syslog_facility, config.log_level);
 
