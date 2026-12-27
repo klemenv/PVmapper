@@ -153,11 +153,13 @@ void Searcher::processIncoming()
 void Searcher::processOutgoing()
 {
     // Enforce 10Hz processing, but leave just a bit of tolerance
-    auto diff = std::chrono::steady_clock::now() - m_lastSearch;
+    auto now = std::chrono::steady_clock::now();
+    auto diff = now - m_lastSearch;
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(diff).count();
     if (duration < 99) {
         return;
     }
+    m_lastSearch = now;
 
     std::vector<std::pair<uint32_t, std::string>> pvs;
 
