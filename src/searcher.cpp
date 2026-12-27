@@ -130,7 +130,7 @@ void Searcher::processIncoming()
             for (size_t i = 0; i < m_searchedPvs.size(); i++) {
                 // Most likely the PV exists all the time and we'll find the PV right away.
                 // Look in the most recent bin first.
-                auto& bin = m_searchedPvs[(m_currentBin+i-1)%m_searchedPvs.size()];
+                auto& bin = m_searchedPvs[(m_currentBin + m_searchedPvs.size() + i - 1) % m_searchedPvs.size()];
                 for (auto it = bin.begin(); it != bin.end(); it++) {
                     if (it->chanId == chanId) {
                         auto pvname = it->pvname;
