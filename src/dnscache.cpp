@@ -17,7 +17,7 @@ struct Entry {
 };
 
 static std::map<std::string, Entry> g_cache;
-static bool g_enabled = true;
+static bool g_enabled = false;
 
 void DnsCache::setEnabled(bool enabled)
 {

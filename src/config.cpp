@@ -49,6 +49,7 @@ void Config::parseFile(const std::string& path)
     std::regex reLogLevel    ("^[ \t]*LOG_LEVEL[= \t]([^# \t]*)[ \t]*(#.*)?$");
     std::regex reLogFacility ("^[ \t]*SYSLOG_FACILITY[= \t]([^# \t]*)[ \t]*(#.*)?$");
     std::regex reLogId       ("^[ \t]*SYSLOG_ID[= \t]([^# \t]*)[ \t]*(#.*)?$");
+    std::regex reEnableDns   ("^[ \t]*ENABLE_DNS[= \t]+([^# \t]*)[ \t]*(#.*)?$");
     std::regex reSearchInt   ("^[ \t]*SEARCH_INTERVALS[= \t]+([0-9, ]+)[ \t]*(#.*)?$");
     std::regex rePurgeDelay  ("^[ \t]*PURGE_DELAY[= \t]+([0-9]+)[ \t]*(#.*)?$");
     std::regex reCaListenAddr("^[ \t]*CA_LISTEN_ADDRESS[= \t]+([0-9]{1,3}(\\.[0-9]{1,3}){3}):([0-9]{1,5})");
@@ -106,6 +107,12 @@ void Config::parseFile(const std::string& path)
 
         } else if (std::regex_match(line, tokens, reLogId)) {
             syslog_id = tokens[1].str();
+
+        } else if (std::regex_match(line, tokens, reEnableDns)) {
+            auto val = toLower(tokens[1].str());
+            if      (val == "true" || val == "1" || val == "yes") { enable_dns = true; }
+            else if (val == "false" || val == "0" || val == "no") { enable_dns = false; }
+            else { fprintf(stderr, "ERROR: Invalid config value ENABLE_DNS=%s\n", tokens[1].str().c_str()); }
 
         } else if (std::regex_match(line, tokens, reSearchInt)) {
             search_intervals = parseListUnsigned(tokens[1].str());

@@ -67,6 +67,7 @@ class Config {
         Log::Level              log_level = Log::Level::Error; ///< Logging verbosity level.
         std::string             syslog_facility;     ///< Syslog facility name. If empty, logs to stdout/file.
         std::string             syslog_id = "PVmapper"; ///< Identity tag used in syslog messages.
+        bool                    enable_dns = false;  ///< Enable reverse DNS lookups in log messages.
         
         /**
          * @brief Intervals (in seconds) for exponential backoff of searches.

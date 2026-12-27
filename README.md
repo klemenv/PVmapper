@@ -215,3 +215,7 @@ SYSLOG_ID dfines the identifier used in syslog entries.
 This should be a unique name to make filtering log messages easier.
 
 SYSLOG_ID=PVmapper
+
+ENABLE_DNS controls whether IP addresses in log messages are reverse-resolved to
+hostnames (`true` or `false`, default `false`). Keeping this disabled avoids
+any DNS latency on the event loop.

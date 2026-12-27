@@ -20,9 +20,9 @@ class DnsCache {
         /**
          * @brief Enables or disables reverse DNS lookups.
          *
-         * When disabled, resolveIP() returns the original IP string immediately.
+         * When disabled (default), resolveIP() returns the original IP string immediately.
          *
-         * @param enabled True to enable DNS lookups (default), false to disable.
+         * @param enabled True to enable DNS lookups, false to disable (default).
          */
         static void setEnabled(bool enabled);
 
