@@ -10,9 +10,8 @@
 
 #include <chrono>
 #include <functional>
-#include <map>
 #include <memory>
-#include <list>
+#include <unordered_map>
 #include <vector>
 
 /**
@@ -43,16 +42,17 @@ class Searcher : public Connection {
         struct SearchedPV {
             uint32_t chanId;                    ///< Unique channel ID assigned for the search session.
             std::string pvname;                 ///< Name of the PV.
-            std::chrono::steady_clock::time_point lastSearched; ///< Timestamp of the last search/allocation.
-            std::vector<uint32_t> intervals;    ///< Remaining backoff intervals key.
+            std::chrono::steady_clock::time_point lastSearched; ///< Timestamp of the last client search.
+            std::chrono::steady_clock::time_point nextSearch;   ///< Timestamp when next search should be sent.
+            std::vector<uint32_t> intervals;    ///< Remaining backoff intervals (in milliseconds).
         };
 
-        std::vector<uint32_t> m_searchIntervals; ///< Configured backoff intervals.
+        std::vector<uint32_t> m_searchIntervals; ///< Configured backoff intervals (in milliseconds).
         uint32_t m_chanId = 0;                   ///< Counter for generating unique Channel IDs.
         std::shared_ptr<Protocol> m_protocol;    ///< Protocol handler (CA/PVA).
-        std::vector<std::list<SearchedPV>> m_searchedPvs; ///< Bins of PVs scheduled for future searches.
-        size_t m_currentBin = 0;                 ///< Current bin index being processed.
-        std::chrono::steady_clock::time_point m_lastSearch; ///< Timestamp of the last outgoing broadcast.
+        std::unordered_map<std::string, SearchedPV> m_pvs;     ///< Active searched PVs keyed by name.
+        std::unordered_map<uint32_t, SearchedPV*>   m_chanIds; ///< O(1) lookup of searched PVs by channel ID.
+        std::chrono::steady_clock::time_point m_lastSearch;    ///< Timestamp of the last outgoing broadcast.
         PvFoundCb m_foundPvCb;                   ///< User callback for found PVs.
         std::string m_searchIp;                  ///< Broadcast IP address.
         uint16_t m_searchPort;                   ///< Broadcast port.

@@ -3,10 +3,9 @@
 #include "searcher.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <fcntl.h>
-#include <numeric>
+#include <random>
 #include <vector>
 
 Searcher::Searcher(const std::string& ip, uint16_t port, const std::vector<uint32_t>& searchIntervals, const std::shared_ptr<Protocol>& protocol, PvFoundCb& foundPvCb)
@@ -37,69 +36,49 @@ Searcher::Searcher(const std::string& ip, uint16_t port, const std::vector<uint3
         throw SocketException("invalid IP address - {errno}");
     }
 
-    // Search at most every 0.1s
+    // Convert intervals from seconds to milliseconds
     for (auto& interval: m_searchIntervals) {
-        interval *= 10;
+        interval *= 1000;
     }
 
-    // Start every search with 3 packets, one right now and two in next two attempts
-    m_searchIntervals.insert(m_searchIntervals.begin(), 2);
-    m_searchIntervals.insert(m_searchIntervals.begin(), 1);
-
-    // Now allocate buckets of PVs to be searched for every 0.1s apart
-    auto maxInterval = m_searchIntervals.back();
-    auto nBins = maxInterval;
-    m_searchedPvs.resize(nBins);
+    // Start every search with 3 packets: one right now, then after 0.1s and 0.2s
+    m_searchIntervals.insert(m_searchIntervals.begin(), 200);
+    m_searchIntervals.insert(m_searchIntervals.begin(), 100);
 
     m_lastSearch = std::chrono::steady_clock::now();
 }
 
 uint32_t Searcher::getNextChanId()
 {
-    if (++m_chanId == INT32_MAX) {
-        // Change ids of all searched PVs
-        m_chanId = 0;
-        for (auto& bin: m_searchedPvs) {
-            for (auto& pv: bin) {
-                pv.chanId = m_chanId++;
-            }
-        }
-    }
+    do {
+        ++m_chanId;
+    } while (m_chanIds.count(m_chanId) > 0);
     return m_chanId;
 }
 
 bool Searcher::addPV(const std::string& pvname)
 {
-    for (auto& bin: m_searchedPvs) {
-        for (auto& pv: bin) {
-            if (pv.pvname == pvname) {
-                // We're already searching for this PV
-                pv.lastSearched = std::chrono::steady_clock::now();
-                return false;
-            }
-        }
+    auto now = std::chrono::steady_clock::now();
+    auto it = m_pvs.find(pvname);
+    if (it != m_pvs.end()) {
+        // We're already searching for this PV
+        it->second.lastSearched = now;
+        return false;
     }
 
-    // Prepend the PV to the first bucket to be picked up next time we search for PVs
-    SearchedPV pv;
-    pv.pvname = pvname;
-    pv.lastSearched = std::chrono::steady_clock::now();
-    pv.chanId = m_chanId++;
-    pv.intervals = m_searchIntervals;
-    m_searchedPvs[m_currentBin].emplace_front(pv);
+    auto chanId = getNextChanId();
+    auto [insertedIt, _] = m_pvs.emplace(pvname, SearchedPV{chanId, pvname, now, now, m_searchIntervals});
+    m_chanIds[chanId] = &insertedIt->second;
 
     return true;
 }
 
 void Searcher::removePV(const std::string& pvname)
 {
-    for (auto& bin: m_searchedPvs) {
-        for (auto jt = bin.begin(); jt != bin.end(); jt++) {
-            if (jt->pvname == pvname) {
-                bin.erase(jt);
-                return;
-            }
-        }
+    auto it = m_pvs.find(pvname);
+    if (it != m_pvs.end()) {
+        m_chanIds.erase(it->second.chanId);
+        m_pvs.erase(it);
     }
 }
 
@@ -126,24 +105,15 @@ void Searcher::processIncoming()
             // nameserver is in between, so we need to set the IOC's IP in the packet.
             m_protocol->updateSearchReply(rsp, iocIp, iocPort);
 
-            // The PV must be in one of the bins
-            for (size_t i = 0; i < m_searchedPvs.size(); i++) {
-                // Most likely the PV exists all the time and we'll find the PV right away.
-                // Look in the most recent bin first.
-                auto& bin = m_searchedPvs[(m_currentBin + m_searchedPvs.size() + i - 1) % m_searchedPvs.size()];
-                for (auto it = bin.begin(); it != bin.end(); it++) {
-                    if (it->chanId == chanId) {
-                        auto pvname = it->pvname;
+            auto it = m_chanIds.find(chanId);
+            if (it != m_chanIds.end()) {
+                auto pvname = it->second->pvname;
 
-                        bin.erase(it);
+                m_chanIds.erase(it);
+                m_pvs.erase(pvname);
 
-                        LOG_VERBOSE("Found ", pvname, " on ", DnsCache::resolveIP(iocIp), ":", iocPort);
-                        m_foundPvCb(pvname, iocIp, iocPort, rsp);
-
-                        i = m_searchedPvs.size();
-                        break;
-                    }
-                }
+                LOG_VERBOSE("Found ", pvname, " on ", DnsCache::resolveIP(iocIp), ":", iocPort);
+                m_foundPvCb(pvname, iocIp, iocPort, rsp);
             }
         }
         recvd = ::recvfrom(m_sock, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr *>(&remoteAddr), &remoteAddrLen);
@@ -161,28 +131,31 @@ void Searcher::processOutgoing()
     }
     m_lastSearch = now;
 
+    static constexpr size_t maxPvsPerTick = 50;
+    static std::mt19937 rng(std::random_device{}());
+
     std::vector<std::pair<uint32_t, std::string>> pvs;
+    pvs.reserve(maxPvsPerTick);
 
-    auto& bin = m_searchedPvs[m_currentBin];
-
-    for (auto it = bin.begin(); it != bin.end();) {
-        // Add to the list of PVs to be searched for this time
-        pvs.emplace_back(it->chanId, it->pvname);
-
-        // If not the last search interval, determine the new bin
-        // and move the element to that queue. If it is the last
-        // search interval, we leave it in current queue since it's
-        // exactly the max interval apart from now.
-        if (it->intervals.size() > 1) {
-            auto newBinIdx = (m_currentBin + it->intervals.front()) % m_searchedPvs.size();
-            it->intervals.erase(it->intervals.begin());
-            auto jt = it++; // the next command will invalidate current it iterator, make a copy
-            m_searchedPvs[newBinIdx].splice(m_searchedPvs[newBinIdx].begin(), bin, jt);
-        } else {
-            it++;
+    for (auto& [name, pv]: m_pvs) {
+        if (pv.nextSearch <= now) {
+            pvs.emplace_back(pv.chanId, pv.pvname);
+            uint32_t intervalMs = pv.intervals.front();
+            if (intervalMs >= 1000) {
+                // Introduce jitter which will distribute the searched PVs over time,
+                // especially the ones that don't resolve for a loong time.
+                std::uniform_int_distribution<uint32_t> dist(0, intervalMs / 10);
+                intervalMs += dist(rng);
+            }
+            pv.nextSearch = now + std::chrono::milliseconds(intervalMs);
+            if (pv.intervals.size() > 1) {
+                pv.intervals.erase(pv.intervals.begin());
+            }
+            if (pvs.size() >= maxPvsPerTick) {
+                break;
+            }
         }
     }
-    m_currentBin = ((m_currentBin + 1) % m_searchedPvs.size());
 
     // Send some PVs in each iteration depending how large packets are allowed by a given protol.
     // Keep iterating until there's more PVs to search for
@@ -203,49 +176,18 @@ void Searcher::processOutgoing()
 std::pair<uint32_t, uint32_t> Searcher::purgePVs(unsigned maxtime)
 {
     unsigned nPurged = 0;
-    std::list<SearchedPV> pvs;
-    for (auto& bin: m_searchedPvs) {
-        for (auto it = bin.begin(); it != bin.end();) {
-            auto diff = std::chrono::steady_clock::now() - it->lastSearched;
-            auto duration = std::chrono::duration_cast<std::chrono::seconds>(diff).count();
-            if (duration > maxtime) {
-                LOG_VERBOSE("Purged ", it->pvname, ", last searched ", duration, " seconds ago");
-                it = bin.erase(it);
-                nPurged++;
-            } else {
-                it++;
-            }
+    auto now = std::chrono::steady_clock::now();
+    for (auto it = m_pvs.begin(); it != m_pvs.end();) {
+        auto duration = std::chrono::duration_cast<std::chrono::seconds>(now - it->second.lastSearched).count();
+        if (duration > maxtime) {
+            LOG_VERBOSE("Purged ", it->second.pvname, ", last searched ", duration, " seconds ago");
+            m_chanIds.erase(it->second.chanId);
+            it = m_pvs.erase(it);
+            nPurged++;
+        } else {
+            it++;
         }
-
-        // Move all PVs to a temporary queue where they can be balanced to bins evenly
-        pvs.splice(pvs.end(), bin);
-        bin.clear();
-    }
-    auto nSearching = pvs.size();
-
-    // Balance the PVs in bins evenly, allowing some bins to be empty if the total number of PVs is small
-    auto pvsPerBin = static_cast<size_t>(std::ceil(static_cast<double>(pvs.size()) / m_searchedPvs.size()));
-    for (size_t i = 0; i < m_searchedPvs.size() && !pvs.empty(); i++) {
-        auto& bin = m_searchedPvs[i];
-        size_t nPvs = std::min(pvsPerBin, pvs.size());
-        if (nPvs < 10) {
-            // Not optimal to send only a few PVs in a UDP packet, let's 
-            // combine some PVs. Pick 10 as conservative number of how many
-            // PVs can fit in a single packet, but still significant improvement
-            // when pvsPerBin is very small.
-            i += (10 - nPvs - 1);
-            nPvs = std::min(pvs.size(), (size_t)10);
-        }
-        bin.splice(bin.begin(), pvs, pvs.begin(), std::next(pvs.begin(), nPvs));
     }
 
-    // Unlikely but possible scenario: if any PVs remain (due to rounding or skip logic),
-    // add them to the last bin
-    if (!pvs.empty()) {
-        m_searchedPvs.back().splice(m_searchedPvs.back().end(), pvs);
-    }
-
-    m_currentBin = 0;
-
-    return std::make_pair(nPurged, nSearching);
+    return std::make_pair(nPurged, static_cast<uint32_t>(m_pvs.size()));
 }
